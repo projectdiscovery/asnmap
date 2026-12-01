@@ -59,6 +59,11 @@ func (r *Runner) Run() error {
 		if err != nil {
 			return err
 		}
+		defer func() {
+			if err := file.Close(); err != nil {
+				gologger.Error().Msgf("Could not close output file %s: %s\n", r.options.OutputFile, err)
+			}
+		}()
 		outputWriters = append(outputWriters, file)
 	}
 
@@ -75,6 +80,9 @@ func (r *Runner) Run() error {
 			}
 		}
 		w.Flush()
+		if err := w.Error(); err != nil {
+			return err
+		}
 	}
 
 	if err := r.prepareInput(); err != nil {
