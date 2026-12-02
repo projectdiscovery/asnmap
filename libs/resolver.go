@@ -15,16 +15,18 @@ func ResolveDomain(domain string, customresolvers ...string) ([]string, error) {
 	dnsClient, _ := retryabledns.New(customresolvers, max_retries)
 	var list []string
 
-	ips, err := dnsClient.A(domain)
-	if err != nil {
-		return nil, err
+	// A and AAAA are looked up independently: a failure of one must not
+	// discard the records of the other. Fail only when both lookups fail.
+	ips, errA := dnsClient.A(domain)
+	if errA == nil {
+		list = append(list, ips.A...)
 	}
-	list = append(list, ips.A...)
-
-	ipA4, err := dnsClient.AAAA(domain)
-	if err != nil {
-		return nil, err
+	ipA4, errAAAA := dnsClient.AAAA(domain)
+	if errAAAA == nil {
+		list = append(list, ipA4.AAAA...)
 	}
-	list = append(list, ipA4.AAAA...)
+	if errA != nil && errAAAA != nil {
+		return nil, errA
+	}
 	return list, nil
 }
