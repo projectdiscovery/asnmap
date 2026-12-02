@@ -147,7 +147,12 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 		}
 		return proxyurl, nil
 	case "socks5":
-		dialer, err := proxy.SOCKS5("tcp", proxyurl.Host, nil, proxy.Direct)
+		var auth *proxy.Auth
+		if userinfo := proxyurl.User; userinfo != nil {
+			auth = &proxy.Auth{User: userinfo.Username()}
+			auth.Password, _ = userinfo.Password()
+		}
+		dialer, err := proxy.SOCKS5("tcp", proxyurl.Host, auth, proxy.Direct)
 		if err != nil {
 			return nil, err
 		}
