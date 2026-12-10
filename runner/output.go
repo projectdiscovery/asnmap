@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	asnmap "github.com/projectdiscovery/asnmap/libs"
+	"github.com/projectdiscovery/gologger"
 	iputil "github.com/projectdiscovery/utils/ip"
 )
 
@@ -68,6 +69,21 @@ func (r *Runner) filterIPv6(ipsnet []*net.IPNet) []*net.IPNet {
 	return filteredIpsNet
 }
 
+// mapValidResults maps every response and skips the ones with a malformed range,
+// so a single bad record does not lose the rest of the results or stop the run
+func mapValidResults(output []*asnmap.Response) []*asnmap.Result {
+	results := make([]*asnmap.Result, 0, len(output))
+	for _, response := range output {
+		mapped, err := asnmap.MapToResults([]*asnmap.Response{response})
+		if err != nil {
+			gologger.Warning().Msgf("skipping invalid range for %s: %s", response.Input, err)
+			continue
+		}
+		results = append(results, mapped...)
+	}
+	return results
+}
+
 // writeOutput either to file or to stdout
 func (r *Runner) writeOutput(output []*asnmap.Response) error {
 	r.outputMu.Lock()
@@ -81,17 +97,9 @@ func (r *Runner) writeOutput(output []*asnmap.Response) error {
 	}
 	switch {
 	case r.options.DisplayInJSON:
-		results, err := asnmap.MapToResults(output)
-		if err != nil {
-			return err
-		}
-
-		return r.writeToJson(results)
+		return r.writeToJson(mapValidResults(output))
 	case r.options.DisplayInCSV:
-		results, err := asnmap.MapToResults(output)
-		if err != nil {
-			return err
-		}
+		results := mapValidResults(output)
 		records := [][]string{}
 		for _, result := range results {
 			record := []string{result.Timestamp, result.Input, result.ASN, result.ASN_org, result.AS_country, strings.Join(result.AS_range, ",")}
@@ -99,9 +107,14 @@ func (r *Runner) writeOutput(output []*asnmap.Response) error {
 		}
 		return r.writeToCsv(records)
 	default:
-		cidrs, err := asnmap.GetCIDR(output)
-		if err != nil {
-			return err
+		var cidrs []*net.IPNet
+		for _, response := range output {
+			responseCidrs, err := asnmap.GetCIDR([]*asnmap.Response{response})
+			if err != nil {
+				gologger.Warning().Msgf("skipping invalid range for %s: %s", response.Input, err)
+				continue
+			}
+			cidrs = append(cidrs, responseCidrs...)
 		}
 		result := r.filterIPv6(cidrs)
 		for _, cidr := range result {

@@ -134,11 +134,17 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 		return nil, err
 	}
 
-	// try to connect to the proxy
-	_, err = net.DialTimeout("tcp", fmt.Sprintf("%s:%s", proxyurl.Hostname(), proxyurl.Port()), time.Second*5)
+	port := proxyurl.Port()
+	if port == "" {
+		port = defaultProxyPort(proxyurl.Scheme)
+	}
+
+	// try to connect to the proxy, JoinHostPort keeps IPv6 literals dialable
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(proxyurl.Hostname(), port), time.Second*5)
 	if err != nil {
 		return nil, err
 	}
+	_ = conn.Close()
 
 	switch proxyurl.Scheme {
 	case "http", "https":
@@ -152,7 +158,7 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 			auth = &proxy.Auth{User: userinfo.Username()}
 			auth.Password, _ = userinfo.Password()
 		}
-		dialer, err := proxy.SOCKS5("tcp", proxyurl.Host, auth, proxy.Direct)
+		dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort(proxyurl.Hostname(), port), auth, proxy.Direct)
 		if err != nil {
 			return nil, err
 		}
@@ -166,6 +172,18 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 		return proxyurl, nil
 	default:
 		return nil, fmt.Errorf("invalid proxy scheme: %s", proxyurl.Scheme)
+	}
+}
+
+// defaultProxyPort returns the port a proxy URL without an explicit one uses
+func defaultProxyPort(scheme string) string {
+	switch scheme {
+	case "https":
+		return "443"
+	case "socks5":
+		return "1080"
+	default:
+		return "80"
 	}
 }
 
