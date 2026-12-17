@@ -9,8 +9,17 @@ import (
 )
 
 func TestGetASNFromIP(t *testing.T) {
-	client, err := NewClient()
-	require.Nil(t, err)
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("ip") {
+		case "100.19.12.21":
+			_, _ = w.Write([]byte(`[{"asn":701,"country":"US","org":"uunet"}]`))
+		case "255.100.100.100":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"no results found"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
 
 	t.Run("found", func(t *testing.T) {
 		ip := "100.19.12.21"
@@ -33,8 +42,19 @@ func TestGetASNFromIP(t *testing.T) {
 }
 
 func TestGetIPFromASN(t *testing.T) {
-	client, err := NewClient()
-	require.Nil(t, err)
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("asn") {
+		case "1123":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"no results found"}`))
+		case "14421":
+			_, _ = w.Write([]byte(`[{"first_ip":"216.101.17.0","last_ip":"216.101.17.255","asn":14421,"country":"US","org":"theravance"}]`))
+		case "7712":
+			_, _ = w.Write([]byte(`[{"first_ip":"118.67.200.0","last_ip":"118.67.203.255","asn":7712,"country":"KH","org":"cne-as-ap cambodian network exchange co., ltd."},{"first_ip":"118.67.200.0","last_ip":"118.67.207.255","asn":7712,"country":"KH","org":"cne-as-ap cambodian network exchange co., ltd."}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
 
 	t.Run("zero match", func(t *testing.T) {
 		expectedErrMsg := "bad request: {\"error\":\"no results found\"}"
