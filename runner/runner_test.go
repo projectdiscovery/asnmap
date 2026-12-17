@@ -2,7 +2,9 @@ package runner
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -20,10 +22,26 @@ import (
 )
 
 func TestRunner(t *testing.T) {
-	// CIDR ranges and the exact set of records returned by the
-	// upstream ASN service change over time. Pin only the stable
-	// fields (ASN, Org, Country, Input) so the suite isn't broken
-	// every time the database is updated.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("ip") == "104.16.99.52":
+			_, _ = w.Write([]byte(`[{"first_ip":"104.16.99.0","last_ip":"104.16.99.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+		case q.Get("asn") == "14421":
+			_, _ = w.Write([]byte(`[{"first_ip":"216.101.17.0","last_ip":"216.101.17.255","asn":14421,"country":"US","org":"theravance"}]`))
+		case q.Get("org") == "microsoft":
+			_, _ = w.Write([]byte(`[{"first_ip":"20.0.0.0","last_ip":"20.255.255.255","asn":12076,"country":"US","org":"microsoft"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("SERVER_URL", srv.URL)
+
+	apiKey := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "test"
+	t.Cleanup(func() { asnmap.PDCPApiKey = apiKey })
+
 	tests := []struct {
 		name    string
 		options *Options
@@ -68,7 +86,9 @@ func TestRunner(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			called := false
 			tt.options.OnResult = func(o []*asnmap.Response) {
+				called = true
 				tt.assert(t, o)
 			}
 			r, err := New(tt.options)
@@ -82,11 +102,28 @@ func TestRunner(t *testing.T) {
 
 			err = r.Close()
 			require.Nil(t, err)
+			require.True(t, called)
 		})
 	}
 }
 
 func TestProcessForDomainInput(t *testing.T) {
+	const resolvedIP = "142.250.0.1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ip") != resolvedIP {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"first_ip":"142.250.0.0","last_ip":"142.250.82.255","asn":15169,"country":"US","org":"google"}]`))
+	}))
+	defer srv.Close()
+	t.Setenv("SERVER_URL", srv.URL)
+
+	apiKey := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "test"
+	t.Cleanup(func() { asnmap.PDCPApiKey = apiKey })
+
+	dnsAddr := startFakeDNS(t, resolvedIP)
 	tests := []struct {
 		name           string
 		inputchan      chan interface{}
@@ -99,7 +136,8 @@ func TestProcessForDomainInput(t *testing.T) {
 			inputchan:  make(chan interface{}),
 			outputchan: make(chan []*asnmap.Response),
 			options: &Options{
-				Domain: []string{"google.com"},
+				Domain:    []string{"google.com"},
+				Resolvers: []string{dnsAddr},
 			},
 			expectedOutput: &asnmap.Response{
 				FirstIp: "142.250.0.0",
@@ -114,7 +152,9 @@ func TestProcessForDomainInput(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			called := false
 			tt.options.OnResult = func(o []*asnmap.Response) {
+				called = true
 				x := compareResponse(o, tt.expectedOutput)
 				// // Expecting true from comparison
 				require.True(t, x)
@@ -131,8 +171,74 @@ func TestProcessForDomainInput(t *testing.T) {
 
 			err = r.Close()
 			require.Nil(t, err)
+			require.True(t, called)
 		})
 	}
+}
+
+func startFakeDNS(t *testing.T, ip string) string {
+	t.Helper()
+	ip4 := net.ParseIP(ip).To4()
+	require.NotNil(t, ip4)
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if resp := dnsAResponse(buf[:n], ip4); resp != nil {
+				_, _ = conn.WriteTo(resp, addr)
+			}
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+func dnsAResponse(req []byte, ip4 net.IP) []byte {
+	if len(req) < 12 || binary.BigEndian.Uint16(req[4:6]) != 1 {
+		return nil
+	}
+	off := 12
+	for {
+		if off >= len(req) {
+			return nil
+		}
+		n := int(req[off])
+		off++
+		if n == 0 {
+			break
+		}
+		if off+n > len(req) {
+			return nil
+		}
+		off += n
+	}
+	if off+4 > len(req) {
+		return nil
+	}
+	qtype := binary.BigEndian.Uint16(req[off : off+2])
+	off += 4
+	question := req[12:off]
+
+	resp := make([]byte, 12, 12+len(question)+16)
+	binary.BigEndian.PutUint16(resp[0:2], binary.BigEndian.Uint16(req[0:2]))
+	flags := binary.BigEndian.Uint16(req[2:4])
+	binary.BigEndian.PutUint16(resp[2:4], (flags&0x0100)|0x8000|0x0400|0x0080)
+	binary.BigEndian.PutUint16(resp[4:6], 1)
+	if qtype == 1 {
+		binary.BigEndian.PutUint16(resp[6:8], 1)
+	}
+	resp = append(resp, question...)
+	if qtype == 1 {
+		resp = append(resp, 0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04)
+		resp = append(resp, ip4...)
+	}
+	return resp
 }
 
 // compareResponse compares ASN & ORG against given domain with expected output's ASN & ORG
