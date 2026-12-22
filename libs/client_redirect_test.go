@@ -1,0 +1,80 @@
+package asnmap
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// The PDCP key follows a redirect only to the same host or a subdomain of
+// it, never to another host.
+func TestMakeRequestKeepsKeyOnTheRequestHost(t *testing.T) {
+	oldKey := PDCPApiKey
+	PDCPApiKey = "s3cr3t"
+	t.Cleanup(func() { PDCPApiKey = oldKey })
+
+	var mu sync.Mutex
+	var originKeys, otherKeys []string
+	otherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		otherKeys = append(otherKeys, r.Header.Get("X-PDCP-Key"))
+		mu.Unlock()
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(otherServer.Close)
+	_, otherPort, err := net.SplitHostPort(otherServer.Listener.Addr().String())
+	require.NoError(t, err)
+
+	originServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		originKeys = append(originKeys, r.Header.Get("X-PDCP-Key"))
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/done", http.StatusFound)
+		case "/cross":
+			http.Redirect(w, r, "http://other.test:"+otherPort+"/stolen", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	t.Cleanup(originServer.Close)
+
+	client, err := NewClient()
+	require.NoError(t, err)
+	dialer := &net.Dialer{Timeout: time.Second}
+	client.http.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "other.test:") {
+				addr = otherServer.Listener.Addr().String()
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+	}
+
+	_, err = client.makeRequest(originServer.URL + "/same")
+	require.NoError(t, err)
+	_, err = client.makeRequest(originServer.URL + "/cross")
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{"s3cr3t", "s3cr3t", "s3cr3t"}, originKeys, "a same-host redirect keeps the key")
+	require.Equal(t, []string{""}, otherKeys, "the other host must not receive the key")
+}
+
+func TestIsDomainOrSubdomain(t *testing.T) {
+	require.True(t, isDomainOrSubdomain("asn.projectdiscovery.io", "asn.projectdiscovery.io"))
+	require.True(t, isDomainOrSubdomain("v2.asn.example.com", "asn.example.com"))
+	require.True(t, isDomainOrSubdomain("ASN.Example.com", "asn.example.com"))
+	require.False(t, isDomainOrSubdomain("example.com", "asn.example.com"))
+	require.False(t, isDomainOrSubdomain("evilasn.example.com", "asn.example.com"))
+	require.False(t, isDomainOrSubdomain("1.2.3.4", "2.3.4"))
+}

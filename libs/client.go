@@ -80,9 +80,40 @@ func NewClient() (*Client, error) {
 
 	client := Client{
 		url:  URL,
-		http: &http.Client{Timeout: requestTimeout},
+		http: &http.Client{Timeout: requestTimeout, CheckRedirect: checkRedirect},
 	}
 	return &client, nil
+}
+
+// checkRedirect keeps the X-PDCP-Key header on the host the request was sent
+// to. net/http copies every header to a redirect target and drops only
+// Authorization, Cookie and the like when the host changes, so the API key
+// followed any redirect to another host. A redirect to the same host, or to a
+// subdomain of it, keeps it, as net/http does for its own sensitive headers.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 || req.URL == nil || via[0].URL == nil {
+		return nil
+	}
+	if !isDomainOrSubdomain(req.URL.Hostname(), via[0].URL.Hostname()) {
+		req.Header.Del("X-PDCP-Key")
+	}
+	return nil
+}
+
+// isDomainOrSubdomain reports whether sub is parent or a subdomain of it. An
+// IP address has no subdomains.
+func isDomainOrSubdomain(sub, parent string) bool {
+	sub, parent = strings.ToLower(sub), strings.ToLower(parent)
+	if sub == parent {
+		return true
+	}
+	if net.ParseIP(parent) != nil || net.ParseIP(sub) != nil {
+		return false
+	}
+	return strings.HasSuffix(sub, "."+parent)
 }
 
 // SetProxy adds a proxy to the client
