@@ -230,10 +230,13 @@ func (c Client) makeRequest(reqURL string) ([]byte, error) {
 
 func (c Client) GetDataWithCustomInput(inputToQuery, inputToUseInResponse string) ([]*Response, error) {
 	results, err := c.GetData(inputToQuery)
+	if err != nil {
+		return nil, err
+	}
 	for _, result := range results {
 		result.Input = inputToUseInResponse
 	}
-	return results, err
+	return results, nil
 }
 
 func (c Client) GetData(input string, medatadas ...string) ([]*Response, error) {
@@ -270,10 +273,15 @@ func (c Client) GetData(input string, medatadas ...string) ([]*Response, error) 
 		return nil, err
 	}
 
-	// insert original input in all responses
+	// drop null entries and insert original input in all remaining responses
+	filtered := results[:0]
 	for _, result := range results {
+		if result == nil {
+			continue
+		}
 		result.Input = inputToStore
+		filtered = append(filtered, result)
 	}
 
-	return results, nil
+	return filtered, nil
 }
