@@ -20,6 +20,7 @@ import (
 	stringsutil "github.com/projectdiscovery/utils/strings"
 	updateutils "github.com/projectdiscovery/utils/update"
 	urlutil "github.com/projectdiscovery/utils/url"
+	"golang.org/x/net/idna"
 	"golang.org/x/net/proxy"
 )
 
@@ -106,7 +107,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // isDomainOrSubdomain reports whether sub is parent or a subdomain of it. An
 // IP address has no subdomains.
 func isDomainOrSubdomain(sub, parent string) bool {
-	sub, parent = strings.ToLower(sub), strings.ToLower(parent)
+	sub, parent = normalizeHost(sub), normalizeHost(parent)
 	if sub == parent {
 		return true
 	}
@@ -114,6 +115,16 @@ func isDomainOrSubdomain(sub, parent string) bool {
 		return false
 	}
 	return strings.HasSuffix(sub, "."+parent)
+}
+
+// normalizeHost lowercases host, drops one trailing root dot and converts an
+// internationalized name to its ASCII form, so that equal names compare equal.
+func normalizeHost(host string) string {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		return ascii
+	}
+	return host
 }
 
 // SetProxy adds a proxy to the client

@@ -77,4 +77,7 @@ func TestIsDomainOrSubdomain(t *testing.T) {
 	require.False(t, isDomainOrSubdomain("example.com", "asn.example.com"))
 	require.False(t, isDomainOrSubdomain("evilasn.example.com", "asn.example.com"))
 	require.False(t, isDomainOrSubdomain("1.2.3.4", "2.3.4"))
+	require.True(t, isDomainOrSubdomain("api.example.com.", "api.example.com"))
+	require.True(t, isDomainOrSubdomain("xn--bcher-kva.example", "bücher.example"))
+	require.True(t, isDomainOrSubdomain("api.bücher.example", "xn--bcher-kva.example"))
 }
