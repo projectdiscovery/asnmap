@@ -98,7 +98,10 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 || req.URL == nil || via[0].URL == nil {
 		return nil
 	}
-	if !isDomainOrSubdomain(req.URL.Hostname(), via[0].URL.Hostname()) {
+	// drop the key on another host, and on a hop from https to plain http,
+	// where it would travel in cleartext
+	downgrade := via[0].URL.Scheme == "https" && req.URL.Scheme != "https"
+	if downgrade || !isDomainOrSubdomain(req.URL.Hostname(), via[0].URL.Hostname()) {
 		req.Header.Del("X-PDCP-Key")
 	}
 	return nil

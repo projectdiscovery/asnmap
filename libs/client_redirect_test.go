@@ -84,3 +84,18 @@ func TestIsDomainOrSubdomain(t *testing.T) {
 	require.False(t, isDomainOrSubdomain("2001:db8::1%.api.example.com", "api.example.com"))
 	require.False(t, isDomainOrSubdomain("::1%25.api.example.com", "api.example.com"))
 }
+
+func TestCheckRedirectDropsKeyOnDowngrade(t *testing.T) {
+	hop := func(from, to string) *http.Request {
+		origin, err := http.NewRequest(http.MethodGet, from, nil)
+		require.NoError(t, err)
+		next, err := http.NewRequest(http.MethodGet, to, nil)
+		require.NoError(t, err)
+		next.Header.Set("X-PDCP-Key", "secret")
+		require.NoError(t, checkRedirect(next, []*http.Request{origin}))
+		return next
+	}
+	require.Empty(t, hop("https://asn.example.com/a", "http://asn.example.com/b").Header.Get("X-PDCP-Key"))
+	require.Equal(t, "secret", hop("https://asn.example.com/a", "https://asn.example.com/b").Header.Get("X-PDCP-Key"))
+	require.Equal(t, "secret", hop("http://asn.example.com/a", "http://asn.example.com/b").Header.Get("X-PDCP-Key"))
+}
