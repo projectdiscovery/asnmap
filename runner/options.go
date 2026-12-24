@@ -52,7 +52,7 @@ func (options *Options) configureOutput() {
 
 // hasTargets reports whether targets were given with the flags or the config file
 func (options *Options) hasTargets() bool {
-	return len(options.FileInput) > 0 || len(options.Asn) > 0 || len(options.Ip) > 0 || len(options.Domain) > 0 || len(options.Org) > 0
+	return options.FileInput != nil || options.Asn != nil || options.Ip != nil || options.Domain != nil || options.Org != nil
 }
 
 // validateOptions validates different command line option combinations

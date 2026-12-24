@@ -2,9 +2,11 @@ package runner
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/projectdiscovery/goflags"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,6 +61,29 @@ func TestStdinIsNotReadWhenTargetsAreGiven(t *testing.T) {
 			_, err := setStdin(t).WriteString("AS5650\n")
 			require.NoError(t, err)
 			require.Equal(t, []string{"AS14421"}, preparedItems(t, options))
+		})
+	}
+}
+
+func TestStdinIsNotReadWhenTargetFlagIsEmpty(t *testing.T) {
+	for _, args := range [][]string{
+		{"-a", ""},
+		{"-i", ""},
+		{"-d", ""},
+		{"-org", ""},
+		{"-f", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			options := &Options{}
+			flagSet := goflags.NewFlagSet()
+			setInputFlags(flagSet, options)
+			require.NoError(t, flagSet.Parse(args...))
+
+			// the pipe stays open, as if a parent process holds it
+			_, err := setStdin(t).WriteString("AS5650\n")
+			require.NoError(t, err)
+			require.Empty(t, preparedItems(t, options))
 		})
 	}
 }
