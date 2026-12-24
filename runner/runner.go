@@ -200,7 +200,9 @@ func (r *Runner) prepareInput() error {
 	if err != nil {
 		return err
 	}
-	if fileutil.HasStdin() {
+	// stdin is read only when there is no other input: a pipe that a parent process
+	// keeps open never ends, and in a shell loop stdin is the list of the loop
+	if !r.options.hasTargets() && fileutil.HasStdin() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			r.setItem(scanner.Text())

@@ -50,6 +50,11 @@ func (options *Options) configureOutput() {
 	}
 }
 
+// hasTargets reports whether targets were given with the flags or the config file
+func (options *Options) hasTargets() bool {
+	return options.FileInput != nil || options.Asn != nil || options.Ip != nil || options.Domain != nil || options.Org != nil
+}
+
 // validateOptions validates different command line option combinations
 func (options *Options) validateOptions() error {
 	if options.Verbose && options.Silent {
