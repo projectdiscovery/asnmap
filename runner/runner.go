@@ -2,7 +2,6 @@ package runner
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -19,9 +18,10 @@ import (
 	syncutil "github.com/projectdiscovery/utils/sync"
 )
 
-// orgInput marks the inputs given with -org, so that a name that looks like
-// a domain or an ASN is still looked up as an organization
-var orgInput = []byte("org")
+// orgPrefix marks the names given with -org that look like a domain, an IP
+// address or an ASN, so that they are still looked up as an organization. It is
+// a part of the key, since the same text can also be given as another input.
+const orgPrefix = "org\x00"
 
 type Runner struct {
 	options  *Options
@@ -107,7 +107,7 @@ func (r *Runner) process() error {
 		errMu      sync.Mutex
 		errProcess error
 	)
-	r.hm.Scan(func(key, value []byte) error {
+	r.hm.Scan(func(key, _ []byte) error {
 		errMu.Lock()
 		err := errProcess
 		errMu.Unlock()
@@ -115,8 +115,7 @@ func (r *Runner) process() error {
 		if err != nil {
 			return err
 		}
-		item := string(key)
-		isOrg := bytes.Equal(value, orgInput)
+		item, isOrg := strings.CutPrefix(string(key), orgPrefix)
 		wg.Add()
 		go func() {
 			defer wg.Done()
@@ -199,11 +198,19 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 	return nil
 }
 
-func (r *Runner) setItem(v string, kind []byte) {
+func (r *Runner) setItem(v string) {
 	item := strings.TrimSpace(v)
 	if item != "" {
-		_ = r.hm.Set(item, kind)
+		_ = r.hm.Set(item, nil)
 	}
+}
+
+func (r *Runner) setOrgItem(v string) {
+	item := strings.TrimSpace(v)
+	if item != "" && asnmap.IdentifyInput(item) != asnmap.Org {
+		item = orgPrefix + item
+	}
+	r.setItem(item)
 }
 
 func (r *Runner) prepareInput() error {
@@ -217,28 +224,28 @@ func (r *Runner) prepareInput() error {
 	if !r.options.hasTargets() && fileutil.HasStdin() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
-			r.setItem(scanner.Text(), nil)
+			r.setItem(scanner.Text())
 		}
 	}
 
 	for _, item := range r.options.FileInput {
-		r.setItem(item, nil)
+		r.setItem(item)
 	}
 
 	for _, item := range r.options.Asn {
-		r.setItem(item, nil)
+		r.setItem(item)
 	}
 
 	for _, item := range r.options.Ip {
-		r.setItem(item, nil)
+		r.setItem(item)
 	}
 
 	for _, item := range r.options.Domain {
-		r.setItem(item, nil)
+		r.setItem(item)
 	}
 
 	for _, item := range r.options.Org {
-		r.setItem(item, orgInput)
+		r.setOrgItem(item)
 	}
 
 	return nil

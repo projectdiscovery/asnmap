@@ -106,6 +106,34 @@ func TestOrgInputIsLookedUpAsOrg(t *testing.T) {
 	}
 }
 
+// the same text given with -org and as another input needs both lookups
+func TestOrgInputIsKeptNextToSameText(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, param := range []string{"asn", "org"} {
+			if v := r.URL.Query().Get(param); v != "" {
+				queries = append(queries, param+"="+v)
+			}
+		}
+		_, _ = w.Write([]byte("[]"))
+	})
+
+	r, err := New(&Options{
+		FileInput: []string{"AS360", "example"},
+		Org:       []string{"AS360", " AS360 ", "example"},
+		OnResult:  func([]*asnmap.Response) {},
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process())
+	require.ElementsMatch(t, []string{"asn=360", "org=AS360", "org=example"}, queries)
+}
+
 func TestProcessForDomainInput(t *testing.T) {
 	// the domain still resolves through DNS, only the API is local
 	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
