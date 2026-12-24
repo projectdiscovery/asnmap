@@ -20,6 +20,7 @@ import (
 	stringsutil "github.com/projectdiscovery/utils/strings"
 	updateutils "github.com/projectdiscovery/utils/update"
 	urlutil "github.com/projectdiscovery/utils/url"
+	"golang.org/x/net/idna"
 	"golang.org/x/net/proxy"
 )
 
@@ -80,9 +81,58 @@ func NewClient() (*Client, error) {
 
 	client := Client{
 		url:  URL,
-		http: &http.Client{Timeout: requestTimeout},
+		http: &http.Client{Timeout: requestTimeout, CheckRedirect: checkRedirect},
 	}
 	return &client, nil
+}
+
+// checkRedirect keeps the X-PDCP-Key header on the host the request was sent
+// to. net/http copies every header to a redirect target and drops only
+// Authorization, Cookie and the like when the host changes, so the API key
+// followed any redirect to another host. A redirect to the same host, or to a
+// subdomain of it, keeps it, as net/http does for its own sensitive headers.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 || req.URL == nil || via[0].URL == nil {
+		return nil
+	}
+	// drop the key on another host, and on a hop from https to plain http,
+	// where it would travel in cleartext
+	downgrade := via[0].URL.Scheme == "https" && req.URL.Scheme != "https"
+	if downgrade || !isDomainOrSubdomain(req.URL.Hostname(), via[0].URL.Hostname()) {
+		req.Header.Del("X-PDCP-Key")
+	}
+	return nil
+}
+
+// isDomainOrSubdomain reports whether sub is parent or a subdomain of it. An
+// IP address has no subdomains.
+func isDomainOrSubdomain(sub, parent string) bool {
+	sub, parent = normalizeHost(sub), normalizeHost(parent)
+	if sub == parent {
+		return true
+	}
+	// net.ParseIP rejects an IPv6 address with a zone, and a zone such as
+	// "::1%.api.example.com" would otherwise match by suffix, so a host with
+	// ":" or "%" is never a subdomain, as in net/http
+	if strings.ContainsAny(sub, ":%") || net.ParseIP(parent) != nil || net.ParseIP(sub) != nil {
+		return false
+	}
+	return strings.HasSuffix(sub, "."+parent)
+}
+
+// normalizeHost lowercases host, drops one trailing root dot and converts an
+// internationalized name to its ASCII form, so that equal names compare equal.
+func normalizeHost(host string) string {
+	// convert first, as net/http does before it dials: lowercasing first
+	// turns U+0130 into "i", so a name net/http dials as xn--... would
+	// compare equal to the request host
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 // SetProxy adds a proxy to the client
