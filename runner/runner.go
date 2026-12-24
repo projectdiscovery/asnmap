@@ -18,6 +18,11 @@ import (
 	syncutil "github.com/projectdiscovery/utils/sync"
 )
 
+// orgPrefix marks the names given with -org that look like a domain, an IP
+// address or an ASN, so that they are still looked up as an organization. It is
+// a part of the key, since the same text can also be given as another input.
+const orgPrefix = "org\x00"
+
 type Runner struct {
 	options  *Options
 	hm       *hybrid.HybridMap
@@ -110,11 +115,11 @@ func (r *Runner) process() error {
 		if err != nil {
 			return err
 		}
-		item := string(key)
+		item, isOrg := strings.CutPrefix(string(key), orgPrefix)
 		wg.Add()
 		go func() {
 			defer wg.Done()
-			if err := r.processItem(item); err != nil {
+			if err := r.processItem(item, isOrg); err != nil {
 				errMu.Lock()
 				if errProcess == nil {
 					errProcess = err
@@ -128,9 +133,9 @@ func (r *Runner) process() error {
 	return errProcess
 }
 
-func (r *Runner) processItem(item string) error {
-	switch asnmap.IdentifyInput(item) {
-	case asnmap.Domain:
+func (r *Runner) processItem(item string, isOrg bool) error {
+	switch {
+	case !isOrg && asnmap.IdentifyInput(item) == asnmap.Domain:
 		resolvedIps, err := asnmap.ResolveDomain(item, r.options.Resolvers...)
 		if err != nil {
 			gologger.Verbose().Msgf("could not resolve '%s': %v", item, err)
@@ -167,7 +172,13 @@ func (r *Runner) processItem(item string) error {
 		}
 
 	default:
-		ls, err := r.client.GetData(item)
+		var ls []*asnmap.Response
+		var err error
+		if isOrg {
+			ls, err = r.client.GetOrgData(item)
+		} else {
+			ls, err = r.client.GetData(item)
+		}
 		if errors.Is(err, asnmap.ErrUnAuthorized) {
 			return err
 		}
@@ -192,6 +203,14 @@ func (r *Runner) setItem(v string) {
 	if item != "" {
 		_ = r.hm.Set(item, nil)
 	}
+}
+
+func (r *Runner) setOrgItem(v string) {
+	item := strings.TrimSpace(v)
+	if item != "" && asnmap.IdentifyInput(item) != asnmap.Org {
+		item = orgPrefix + item
+	}
+	r.setItem(item)
 }
 
 func (r *Runner) prepareInput() error {
@@ -226,7 +245,7 @@ func (r *Runner) prepareInput() error {
 	}
 
 	for _, item := range r.options.Org {
-		r.setItem(item)
+		r.setOrgItem(item)
 	}
 
 	return nil
