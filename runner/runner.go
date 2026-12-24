@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -17,6 +18,10 @@ import (
 	sliceutil "github.com/projectdiscovery/utils/slice"
 	syncutil "github.com/projectdiscovery/utils/sync"
 )
+
+// orgInput marks the inputs given with -org, so that a name that looks like
+// a domain or an ASN is still looked up as an organization
+var orgInput = []byte("org")
 
 type Runner struct {
 	options  *Options
@@ -102,7 +107,7 @@ func (r *Runner) process() error {
 		errMu      sync.Mutex
 		errProcess error
 	)
-	r.hm.Scan(func(key, _ []byte) error {
+	r.hm.Scan(func(key, value []byte) error {
 		errMu.Lock()
 		err := errProcess
 		errMu.Unlock()
@@ -111,10 +116,11 @@ func (r *Runner) process() error {
 			return err
 		}
 		item := string(key)
+		isOrg := bytes.Equal(value, orgInput)
 		wg.Add()
 		go func() {
 			defer wg.Done()
-			if err := r.processItem(item); err != nil {
+			if err := r.processItem(item, isOrg); err != nil {
 				errMu.Lock()
 				if errProcess == nil {
 					errProcess = err
@@ -128,9 +134,9 @@ func (r *Runner) process() error {
 	return errProcess
 }
 
-func (r *Runner) processItem(item string) error {
-	switch asnmap.IdentifyInput(item) {
-	case asnmap.Domain:
+func (r *Runner) processItem(item string, isOrg bool) error {
+	switch {
+	case !isOrg && asnmap.IdentifyInput(item) == asnmap.Domain:
 		resolvedIps, err := asnmap.ResolveDomain(item, r.options.Resolvers...)
 		if err != nil {
 			gologger.Verbose().Msgf("could not resolve '%s': %v", item, err)
@@ -167,7 +173,13 @@ func (r *Runner) processItem(item string) error {
 		}
 
 	default:
-		ls, err := r.client.GetData(item)
+		var ls []*asnmap.Response
+		var err error
+		if isOrg {
+			ls, err = r.client.GetOrgData(item)
+		} else {
+			ls, err = r.client.GetData(item)
+		}
 		if errors.Is(err, asnmap.ErrUnAuthorized) {
 			return err
 		}
@@ -187,10 +199,10 @@ func (r *Runner) processItem(item string) error {
 	return nil
 }
 
-func (r *Runner) setItem(v string) {
+func (r *Runner) setItem(v string, kind []byte) {
 	item := strings.TrimSpace(v)
 	if item != "" {
-		_ = r.hm.Set(item, nil)
+		_ = r.hm.Set(item, kind)
 	}
 }
 
@@ -205,28 +217,28 @@ func (r *Runner) prepareInput() error {
 	if !r.options.hasTargets() && fileutil.HasStdin() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
-			r.setItem(scanner.Text())
+			r.setItem(scanner.Text(), nil)
 		}
 	}
 
 	for _, item := range r.options.FileInput {
-		r.setItem(item)
+		r.setItem(item, nil)
 	}
 
 	for _, item := range r.options.Asn {
-		r.setItem(item)
+		r.setItem(item, nil)
 	}
 
 	for _, item := range r.options.Ip {
-		r.setItem(item)
+		r.setItem(item, nil)
 	}
 
 	for _, item := range r.options.Domain {
-		r.setItem(item)
+		r.setItem(item, nil)
 	}
 
 	for _, item := range r.options.Org {
-		r.setItem(item)
+		r.setItem(item, orgInput)
 	}
 
 	return nil
