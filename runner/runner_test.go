@@ -76,6 +76,64 @@ func TestRunner(t *testing.T) {
 	}
 }
 
+// an organization name can look like a domain or an ASN, but -org must still
+// look it up as an organization
+func TestOrgInputIsLookedUpAsOrg(t *testing.T) {
+	for _, org := range []string{"booking.com", "360", "AS360"} {
+		t.Run(org, func(t *testing.T) {
+			newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("org") != org {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_, _ = w.Write([]byte(`[{"first_ip":"192.0.2.0","last_ip":"192.0.2.255","asn":64496,"country":"US","org":"test"}]`))
+			})
+
+			var got []*asnmap.Response
+			r, err := New(&Options{
+				Org:      []string{org},
+				OnResult: func(o []*asnmap.Response) { got = append(got, o...) },
+			})
+			require.Nil(t, err)
+			t.Cleanup(func() { _ = r.Close() })
+
+			require.Nil(t, r.prepareInput())
+			require.Nil(t, r.process())
+			require.Equal(t, []*asnmap.Response{
+				{FirstIp: "192.0.2.0", LastIp: "192.0.2.255", Input: org, ASN: 64496, Country: "US", Org: "test"},
+			}, got)
+		})
+	}
+}
+
+// the same text given with -org and as another input needs both lookups
+func TestOrgInputIsKeptNextToSameText(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, param := range []string{"asn", "org"} {
+			if v := r.URL.Query().Get(param); v != "" {
+				queries = append(queries, param+"="+v)
+			}
+		}
+		_, _ = w.Write([]byte("[]"))
+	})
+
+	r, err := New(&Options{
+		FileInput: []string{"AS360", "example"},
+		Org:       []string{"AS360", " AS360 ", "example"},
+		OnResult:  func([]*asnmap.Response) {},
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process())
+	require.ElementsMatch(t, []string{"asn=360", "org=AS360", "org=example"}, queries)
+}
+
 func TestProcessForDomainInput(t *testing.T) {
 	// the domain still resolves through DNS, only the API is local
 	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {

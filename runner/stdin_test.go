@@ -42,7 +42,7 @@ func preparedItems(t *testing.T, options *Options) []string {
 
 	var items []string
 	r.hm.Scan(func(key, _ []byte) error {
-		items = append(items, string(key))
+		items = append(items, strings.TrimPrefix(string(key), orgPrefix))
 		return nil
 	})
 	return items

@@ -290,9 +290,19 @@ func (c Client) GetDataWithCustomInput(inputToQuery, inputToUseInResponse string
 }
 
 func (c Client) GetData(input string, medatadas ...string) ([]*Response, error) {
+	return c.getData(input, IdentifyInput(input))
+}
+
+// GetOrgData looks up input as an organization name, even if it looks like
+// a domain, an IP address or an ASN
+func (c Client) GetOrgData(input string) ([]*Response, error) {
+	return c.getData(input, Org)
+}
+
+func (c Client) getData(input string, inputType InputType) ([]*Response, error) {
 	inputToStore := input
 	params := urlutil.NewOrderedParams()
-	switch IdentifyInput(input) {
+	switch inputType {
 	case ASN:
 		inputToStore = strings.TrimPrefix(strings.ToLower(input), "as")
 		params.Add("asn", inputToStore)
