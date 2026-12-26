@@ -154,17 +154,17 @@ func ParseOptions() *Options {
 		}
 	}
 
+	if cfgFile != "" {
+		if err := flagSet.MergeConfigFile(cfgFile); err != nil {
+			gologger.Fatal().Msgf("Could not read config file.")
+		}
+	}
+
 	// Read the inputs and configure the logging
 	options.configureOutput()
 
 	if options.OutputFile == "" {
 		options.Output = os.Stdout
-	}
-
-	if cfgFile != "" {
-		if err := flagSet.MergeConfigFile(cfgFile); err != nil {
-			gologger.Fatal().Msgf("Could not read config file.")
-		}
 	}
 
 	if options.Version {
