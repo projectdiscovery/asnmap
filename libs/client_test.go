@@ -28,7 +28,7 @@ func fakeAPI(w http.ResponseWriter, r *http.Request) {
 
 func TestGetData(t *testing.T) {
 	client := newTestClient(t, fakeAPI)
-	noResults := "no results: bad request: {\"error\":\"no results found\"}"
+	noResults := "bad request: {\"error\":\"no results found\"}"
 
 	tt := []struct {
 		name     string

@@ -39,6 +39,16 @@ var (
 	ErrNoResults = errors.New("no results")
 )
 
+// noResultsError is a 400 from the API. Its message is the one the client has
+// always printed for that status, and errors.Is reports it as ErrNoResults, so
+// a caller can tell an answer about the input from a lookup that failed without
+// the log line changing.
+type noResultsError struct{ msg string }
+
+func (e *noResultsError) Error() string { return e.msg }
+
+func (e *noResultsError) Is(target error) bool { return target == ErrNoResults }
+
 func init() {
 	if PDCPApiKey == "" {
 		pch := pdcp.PDCPCredHandler{}
@@ -273,7 +283,7 @@ func (c Client) makeRequest(reqURL string) ([]byte, error) {
 		// input rather than a lookup that failed, so they carry the sentinel and
 		// the runner can keep a run that found nothing apart from a run whose
 		// lookups failed.
-		return nil, fmt.Errorf("%w: bad request: %s", ErrNoResults, bodyStr)
+		return nil, &noResultsError{msg: fmt.Sprintf("bad request: %s", bodyStr)}
 	}
 
 	if res.StatusCode != http.StatusOK {

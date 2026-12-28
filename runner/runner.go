@@ -40,6 +40,7 @@ type Runner struct {
 	// printed nothing was a run that found nothing or a run whose lookups failed
 	outcomeMu sync.Mutex
 	delivered bool
+	answers   int
 	failures  int
 	causes    []string
 }
@@ -64,6 +65,8 @@ func (r *Runner) Close() error {
 }
 
 func (r *Runner) Run() error {
+	// A Runner can be reused, and each run reports only its own outcome.
+	r.resetOutcome()
 	if len(r.options.Proxy) > 0 {
 		if proxyURL, err := r.client.SetProxy(r.options.Proxy); err != nil {
 			return fmt.Errorf("could not set proxy: %s", err)
@@ -156,7 +159,7 @@ func (r *Runner) process() error {
 func (r *Runner) nothingDeliveredError() error {
 	r.outcomeMu.Lock()
 	defer r.outcomeMu.Unlock()
-	if r.delivered || r.failures == 0 {
+	if r.delivered || r.answers > 0 || r.failures == 0 {
 		return nil
 	}
 	shown := r.causes
@@ -164,8 +167,8 @@ func (r *Runner) nothingDeliveredError() error {
 		shown = shown[:maxReportedCauses]
 	}
 	cause := strings.Join(shown, "; ")
-	if len(r.causes) > len(shown) {
-		cause = fmt.Sprintf("%s; and %d more", cause, len(r.causes)-len(shown))
+	if r.failures > len(shown) {
+		cause = fmt.Sprintf("%s; and %d more", cause, r.failures-len(shown))
 	}
 	if r.failures == 1 {
 		return fmt.Errorf("the lookup failed and nothing was delivered: %s", cause)
@@ -182,6 +185,24 @@ func (r *Runner) recordFailure(item string, err error) {
 	if len(r.causes) < maxRecordedCauses {
 		r.causes = append(r.causes, fmt.Sprintf("%s: %s", item, err))
 	}
+}
+
+// markAnswered records that a lookup answered, whether or not the answer held
+// anything: the API having nothing for an input is still an answer.
+func (r *Runner) markAnswered() {
+	r.outcomeMu.Lock()
+	defer r.outcomeMu.Unlock()
+	r.answers++
+}
+
+// resetOutcome clears the outcome of a previous run.
+func (r *Runner) resetOutcome() {
+	r.outcomeMu.Lock()
+	defer r.outcomeMu.Unlock()
+	r.delivered = false
+	r.answers = 0
+	r.failures = 0
+	r.causes = nil
 }
 
 // markDelivered records that at least one response reached the output.
@@ -215,11 +236,14 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 				gologger.Error().Msgf("skipping %s (%s): %s", item, resolvedIp, err)
 				// The API having nothing for this input is an answer, not a
 				// lookup that failed, so it does not make the run a failure.
-				if !errors.Is(err, asnmap.ErrNoResults) {
+				if errors.Is(err, asnmap.ErrNoResults) {
+					r.markAnswered()
+				} else {
 					r.recordFailure(item, err)
 				}
 				continue
 			}
+			r.markAnswered()
 
 			for _, l := range ls {
 				if !sliceutil.Contains(responses, *l) {
@@ -249,11 +273,14 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 			gologger.Error().Msgf("skipping %s: %s", item, err)
 			// The API having nothing for this input is an answer, not a lookup
 			// that failed, so it does not make the run a failure.
-			if !errors.Is(err, asnmap.ErrNoResults) {
+			if errors.Is(err, asnmap.ErrNoResults) {
+				r.markAnswered()
+			} else {
 				r.recordFailure(item, err)
 			}
 			return nil
 		}
+		r.markAnswered()
 		if len(ls) == 0 {
 			gologger.Verbose().Msgf("No records found for %v", item)
 			return nil

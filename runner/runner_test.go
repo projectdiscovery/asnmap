@@ -348,3 +348,84 @@ func TestOneFailingLookupAmongResultsIsNotAFailure(t *testing.T) {
 	require.Nil(t, r.process())
 	require.Equal(t, 1, results, "the answer that arrived is delivered")
 }
+
+// One lookup failing next to a lookup that answered "nothing" is not a failed
+// run: the answer may be empty, and the API saying so is still an answer.
+func TestFailureNextToAnEmptyAnswerIsNotAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		empty func(http.ResponseWriter)
+	}{
+		{"400 no results", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"no results found"}`))
+		}},
+		{"200 empty list", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`[]`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("asn") == "2" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				tc.empty(w)
+			})
+
+			var results int
+			r, err := New(&Options{
+				Asn:      []string{"AS1", "AS2"},
+				OnResult: func(o []*asnmap.Response) { results += len(o) },
+			})
+			require.Nil(t, err)
+			t.Cleanup(func() { _ = r.Close() })
+
+			require.Nil(t, r.prepareInput())
+			require.Nil(t, r.process(), "a lookup answered, so the run is not a failure")
+			require.Equal(t, 0, results)
+		})
+	}
+}
+
+// A Runner can be reused, and each run reports only its own outcome: a run that
+// delivered must not hide the next run's failure.
+func TestReusedRunnerReportsItsOwnOutcome(t *testing.T) {
+	var fail atomic.Bool
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	r, err := New(&Options{Asn: []string{"AS1"}, OnResult: func([]*asnmap.Response) {}})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.Run(), "the first run delivered")
+	fail.Store(true)
+	require.Error(t, r.Run(), "the second run reports its own failure, not the first run's success")
+}
+
+// And a failure must not survive into the next run that only found nothing.
+func TestReusedRunnerForgetsAPreviousFailure(t *testing.T) {
+	var noResults atomic.Bool
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !noResults.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"no results found"}`))
+	})
+
+	r, err := New(&Options{Asn: []string{"AS1"}, OnResult: func([]*asnmap.Response) {}})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Error(t, r.Run(), "the first run failed")
+	noResults.Store(true)
+	require.Nil(t, r.Run(), "an empty answer is not the previous run's failure")
+}
