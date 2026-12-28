@@ -61,18 +61,31 @@ func MapToResults(output []*Response) ([]*Result, error) {
 }
 
 func mapToResult(resp *Response) (*Result, error) {
-	result := &Result{}
-	result.Timestamp = time.Now().Local().String()
-	result.Input = attachPrefix(resp.Input)
-	result.ASN = attachPrefix(strconv.Itoa(resp.ASN))
-	result.ASN_org = resp.Org
-	result.AS_country = resp.Country
+	result := resultFields(resp)
 	cidrs, err := GetCIDR([]*Response{resp})
 	if err != nil {
 		return nil, err
 	}
 	result.AS_range = convertIPsToStringSlice(cidrs)
 	return result, nil
+}
+
+// ResultWithoutRange describes a record without its range. A caller that cannot
+// parse the range can still report the ASN, the name and the country the answer
+// carried, instead of dropping the record from a structured output.
+func ResultWithoutRange(resp *Response) *Result {
+	return resultFields(resp)
+}
+
+// resultFields fills the fields of a result that do not depend on the range.
+func resultFields(resp *Response) *Result {
+	result := &Result{}
+	result.Timestamp = time.Now().Local().String()
+	result.Input = attachPrefix(resp.Input)
+	result.ASN = attachPrefix(strconv.Itoa(resp.ASN))
+	result.ASN_org = resp.Org
+	result.AS_country = resp.Country
+	return result
 }
 
 // attachPrefix func attaches 'AS' prefix to ASN numbers
