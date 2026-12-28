@@ -77,12 +77,21 @@ func TestRetryWait(t *testing.T) {
 // client when it may come back. Reading only delta-seconds ignored the date and
 // retried after the backoff instead, before the moment the server asked for.
 func TestRetryWaitHonoursAnHTTPDate(t *testing.T) {
-	// http.TimeFormat has second granularity, so a date two seconds ahead is
-	// between one and two seconds of waiting.
-	when := time.Now().Add(3 * time.Second)
-	wait := retryWait(when.UTC().Format(http.TimeFormat), 0)
-	require.GreaterOrEqual(t, wait, 2*time.Second, "the date is honoured, not replaced by the one-second backoff")
-	require.LessOrEqual(t, wait, 3*time.Second)
+	// http.TimeFormat has second granularity, so the deadline is what the parsed
+	// date says, not "three seconds from now": the bounds come from the deadline
+	// and from the instants around the call, so a run that crosses a whole
+	// second does not fail the test.
+	header := time.Now().Add(3 * time.Second).UTC().Truncate(time.Second).Format(http.TimeFormat)
+	deadline, err := http.ParseTime(header)
+	require.NoError(t, err)
+
+	before := time.Now()
+	wait := retryWait(header, 0)
+	after := time.Now()
+
+	require.LessOrEqual(t, wait, deadline.Sub(before), "the wait never runs past the deadline the server gave")
+	require.GreaterOrEqual(t, wait, deadline.Sub(after), "and it waits for the deadline, not the one-second backoff")
+	require.Greater(t, wait, time.Second, "which at this deadline is more than the backoff")
 }
 
 // A date far in the future is still capped, so one misbehaving server cannot
@@ -97,10 +106,13 @@ func TestRetryWaitCapsAFarFutureDate(t *testing.T) {
 func TestRetryOnRateLimitWithAnHTTPDate(t *testing.T) {
 	var calls atomic.Int32
 	var firstCall time.Time
+	var deadline time.Time
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
+			header := time.Now().Add(3 * time.Second).UTC().Truncate(time.Second).Format(http.TimeFormat)
 			firstCall = time.Now()
-			w.Header().Set("Retry-After", time.Now().Add(3*time.Second).UTC().Format(http.TimeFormat))
+			deadline, _ = http.ParseTime(header)
+			w.Header().Set("Retry-After", header)
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -110,6 +122,8 @@ func TestRetryOnRateLimitWithAnHTTPDate(t *testing.T) {
 	got, err := client.GetData("AS13335")
 	require.Nil(t, err)
 	require.Len(t, got, 1)
-	require.GreaterOrEqual(t, time.Since(firstCall), 2*time.Second,
+	// The lower bound comes from the deadline the server sent, less the time the
+	// request itself took before the wait started.
+	require.GreaterOrEqual(t, time.Since(firstCall), deadline.Sub(firstCall)-100*time.Millisecond,
 		"the retry waited for the date the server gave, not the one-second backoff")
 }
