@@ -119,3 +119,25 @@ func TestCheckRedirectKeepsKeyOffAfterLeavingTheHost(t *testing.T) {
 	require.NoError(t, checkRedirect(stay, []*http.Request{newReq("https://asn.example.com/a"), newReq("https://v2.asn.example.com/b")}))
 	require.Equal(t, "secret", stay.Header.Get("X-PDCP-Key"))
 }
+
+// A downgrade anywhere in the chain drops the key for good, also when the
+// chain started on plain http: http, then https, then http again.
+func TestCheckRedirectDropsKeyOnAnyDowngrade(t *testing.T) {
+	run := func(chain ...string) string {
+		via := make([]*http.Request, 0, len(chain)-1)
+		for _, u := range chain[:len(chain)-1] {
+			r, err := http.NewRequest(http.MethodGet, u, nil)
+			require.NoError(t, err)
+			via = append(via, r)
+		}
+		next, err := http.NewRequest(http.MethodGet, chain[len(chain)-1], nil)
+		require.NoError(t, err)
+		next.Header.Set("X-PDCP-Key", "secret")
+		require.NoError(t, checkRedirect(next, via))
+		return next.Header.Get("X-PDCP-Key")
+	}
+	require.Empty(t, run("http://asn.example.com/a", "https://asn.example.com/b", "http://asn.example.com/c"))
+	require.Empty(t, run("https://asn.example.com/a", "http://asn.example.com/b", "https://asn.example.com/c"))
+	require.Equal(t, "secret", run("http://asn.example.com/a", "http://asn.example.com/b"))
+	require.Equal(t, "secret", run("http://asn.example.com/a", "https://asn.example.com/b"))
+}

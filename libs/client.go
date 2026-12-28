@@ -101,20 +101,23 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	// drop the key on another host, and on a hop from https to plain http,
 	// where it would travel in cleartext. net/http copies the first request's
 	// headers to every hop, so check the whole chain: once a hop has left the
-	// host, a later hop back to it still goes where the other host chose.
+	// host or gone to plain http, a later hop that comes back still goes where
+	// that hop chose.
+	prev := via[0].URL
 	for _, hop := range append(via[1:len(via):len(via)], req) {
-		if hop.URL == nil || !staysOnHost(via[0].URL, hop.URL) {
+		if hop.URL == nil || !staysOnHost(via[0].URL, prev, hop.URL) {
 			req.Header.Del("X-PDCP-Key")
 			break
 		}
+		prev = hop.URL
 	}
 	return nil
 }
 
-// staysOnHost reports whether a redirect hop to next keeps to origin's host
-// or a subdomain of it, without going from https to plain http.
-func staysOnHost(origin, next *url.URL) bool {
-	if origin.Scheme == "https" && next.Scheme != "https" {
+// staysOnHost reports whether a redirect hop from prev to next keeps to
+// origin's host or a subdomain of it, without going from https to plain http.
+func staysOnHost(origin, prev, next *url.URL) bool {
+	if (origin.Scheme == "https" || prev.Scheme == "https") && next.Scheme != "https" {
 		return false
 	}
 	return isDomainOrSubdomain(next.Hostname(), origin.Hostname())
