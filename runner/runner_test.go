@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -428,4 +429,47 @@ func TestReusedRunnerForgetsAPreviousFailure(t *testing.T) {
 	require.Error(t, r.Run(), "the first run failed")
 	noResults.Store(true)
 	require.Nil(t, r.Run(), "an empty answer is not the previous run's failure")
+}
+
+// A domain that cannot be resolved is a lookup that failed, so a run of only
+// such inputs is a failure rather than a quiet success with no output.
+func TestUnresolvableDomainIsAFailedLookup(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	// a resolver that refuses every connection, so both the A and the AAAA
+	// lookup fail and the domain cannot be resolved at all
+	r, err := New(&Options{
+		Domain:    []string{"example.com"},
+		Resolvers: []string{"127.0.0.1:1"},
+		OnResult:  func([]*asnmap.Response) {},
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	err = r.process()
+	require.Error(t, err, "a domain that never resolved means the run delivered nothing because its lookups failed")
+	require.Contains(t, err.Error(), "example.com")
+}
+
+// What a domain resolution means for the run, without needing DNS: an error is
+// a failed lookup, and a domain that resolved with no addresses is an answer.
+func TestDomainResolutionOutcome(t *testing.T) {
+	r := &Runner{options: &Options{}}
+
+	r.recordDomainResolution("example.com", 0, errors.New("could not resolve"))
+	require.Equal(t, 1, r.failures, "a resolution error is a failed lookup")
+	require.Equal(t, 0, r.answers)
+
+	r = &Runner{options: &Options{}}
+	r.recordDomainResolution("example.com", 0, nil)
+	require.Equal(t, 0, r.failures, "a domain with no addresses is not a failure")
+	require.Equal(t, 1, r.answers, "it is an answer with nothing in it")
+
+	r = &Runner{options: &Options{}}
+	r.recordDomainResolution("example.com", 2, nil)
+	require.Equal(t, 0, r.failures)
+	require.Equal(t, 1, r.answers)
 }

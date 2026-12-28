@@ -205,6 +205,22 @@ func (r *Runner) resetOutcome() {
 	r.causes = nil
 }
 
+// recordDomainResolution records what resolving a domain meant for the run. A
+// domain that cannot be resolved is a lookup that failed, the same as a request
+// that never got an answer; a domain that resolved with no addresses is an
+// answer with nothing in it.
+func (r *Runner) recordDomainResolution(item string, resolved int, err error) {
+	if err != nil {
+		gologger.Error().Msgf("could not resolve %s: %v", item, err)
+		r.recordFailure(item, err)
+		return
+	}
+	if resolved == 0 {
+		gologger.Verbose().Msgf("No records found for %v", item)
+	}
+	r.markAnswered()
+}
+
 // markDelivered records that at least one response reached the output.
 func (r *Runner) markDelivered() {
 	r.outcomeMu.Lock()
@@ -216,13 +232,8 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 	switch {
 	case !isOrg && asnmap.IdentifyInput(item) == asnmap.Domain:
 		resolvedIps, err := asnmap.ResolveDomain(item, r.options.Resolvers...)
-		if err != nil {
-			gologger.Verbose().Msgf("could not resolve '%s': %v", item, err)
-			return nil
-		}
-
-		if len(resolvedIps) == 0 {
-			gologger.Verbose().Msgf("No records found for %v", item)
+		if err != nil || len(resolvedIps) == 0 {
+			r.recordDomainResolution(item, len(resolvedIps), err)
 			return nil
 		}
 
@@ -283,6 +294,7 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 		r.markAnswered()
 		if len(ls) == 0 {
 			gologger.Verbose().Msgf("No records found for %v", item)
+			r.markAnswered()
 			return nil
 		}
 		if err := r.writeOutput(ls); err != nil {
