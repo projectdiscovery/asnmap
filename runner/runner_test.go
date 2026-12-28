@@ -278,3 +278,73 @@ func (c *logCapture) String() string {
 	defer c.mu.Unlock()
 	return c.buf.String()
 }
+
+// A run in which every lookup failed printed nothing and exited 0, which said
+// the same thing as a run that looked and found nothing.
+func TestAllLookupsFailingIsReported(t *testing.T) {
+	// 403 is not retried, so the test does not sit through the backoff
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	err = r.process()
+	require.Error(t, err, "a run whose lookups all failed is a failure")
+	require.Contains(t, err.Error(), "2 lookups failed")
+	require.Contains(t, err.Error(), "403")
+	require.Equal(t, 0, results, "nothing was delivered")
+}
+
+// The other side of the boundary: the API answering that it has nothing for an
+// input is an answer, so a run that found nothing is a success and prints
+// nothing.
+func TestAllInputsWithNoResultsIsNotAFailure(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"no results found"}`))
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process(), "an empty answer from the API is not a failed lookup")
+	require.Equal(t, 0, results, "and nothing is printed")
+}
+
+// One failing lookup next to a successful one is not a failed run: the run
+// delivered, and the failure was reported as it always was.
+func TestOneFailingLookupAmongResultsIsNotAFailure(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("asn") == "2" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process())
+	require.Equal(t, 1, results, "the answer that arrived is delivered")
+}

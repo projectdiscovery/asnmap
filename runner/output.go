@@ -88,6 +88,9 @@ func mapValidResults(output []*asnmap.Response) []*asnmap.Result {
 func (r *Runner) writeOutput(output []*asnmap.Response) error {
 	r.outputMu.Lock()
 	defer r.outputMu.Unlock()
+	if len(output) > 0 {
+		r.markDelivered()
+	}
 	if r.options.OnResult != nil {
 		r.options.OnResult(output)
 	}

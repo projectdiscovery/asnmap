@@ -23,11 +23,25 @@ import (
 // a part of the key, since the same text can also be given as another input.
 const orgPrefix = "org\x00"
 
+const (
+	// maxReportedCauses caps the causes named in the error a run with nothing
+	// delivered reports, so a long list of inputs stays one readable line
+	maxReportedCauses = 3
+	// maxRecordedCauses caps what is kept for that line
+	maxRecordedCauses = 10
+)
+
 type Runner struct {
 	options  *Options
 	hm       *hybrid.HybridMap
 	client   *asnmap.Client
 	outputMu sync.Mutex
+	// outcomeMu guards the three fields below, which decide whether a run that
+	// printed nothing was a run that found nothing or a run whose lookups failed
+	outcomeMu sync.Mutex
+	delivered bool
+	failures  int
+	causes    []string
 }
 
 func New(options *Options) (*Runner, error) {
@@ -130,7 +144,51 @@ func (r *Runner) process() error {
 		return nil
 	})
 	wg.Wait()
-	return errProcess
+	if errProcess != nil {
+		return errProcess
+	}
+	return r.nothingDeliveredError()
+}
+
+// nothingDeliveredError reports a run in which every lookup failed: nothing was
+// printed, so without this the exit code said the same thing as a run that
+// looked and found nothing.
+func (r *Runner) nothingDeliveredError() error {
+	r.outcomeMu.Lock()
+	defer r.outcomeMu.Unlock()
+	if r.delivered || r.failures == 0 {
+		return nil
+	}
+	shown := r.causes
+	if len(shown) > maxReportedCauses {
+		shown = shown[:maxReportedCauses]
+	}
+	cause := strings.Join(shown, "; ")
+	if len(r.causes) > len(shown) {
+		cause = fmt.Sprintf("%s; and %d more", cause, len(r.causes)-len(shown))
+	}
+	if r.failures == 1 {
+		return fmt.Errorf("the lookup failed and nothing was delivered: %s", cause)
+	}
+	return fmt.Errorf("all %d lookups failed and nothing was delivered: %s", r.failures, cause)
+}
+
+// recordFailure counts a lookup that failed for a reason other than the API
+// having nothing for the input.
+func (r *Runner) recordFailure(item string, err error) {
+	r.outcomeMu.Lock()
+	defer r.outcomeMu.Unlock()
+	r.failures++
+	if len(r.causes) < maxRecordedCauses {
+		r.causes = append(r.causes, fmt.Sprintf("%s: %s", item, err))
+	}
+}
+
+// markDelivered records that at least one response reached the output.
+func (r *Runner) markDelivered() {
+	r.outcomeMu.Lock()
+	defer r.outcomeMu.Unlock()
+	r.delivered = true
 }
 
 func (r *Runner) processItem(item string, isOrg bool) error {
@@ -155,6 +213,11 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 			}
 			if err != nil {
 				gologger.Error().Msgf("skipping %s (%s): %s", item, resolvedIp, err)
+				// The API having nothing for this input is an answer, not a
+				// lookup that failed, so it does not make the run a failure.
+				if !errors.Is(err, asnmap.ErrNoResults) {
+					r.recordFailure(item, err)
+				}
 				continue
 			}
 
@@ -184,6 +247,11 @@ func (r *Runner) processItem(item string, isOrg bool) error {
 		}
 		if err != nil {
 			gologger.Error().Msgf("skipping %s: %s", item, err)
+			// The API having nothing for this input is an answer, not a lookup
+			// that failed, so it does not make the run a failure.
+			if !errors.Is(err, asnmap.ErrNoResults) {
+				r.recordFailure(item, err)
+			}
 			return nil
 		}
 		if len(ls) == 0 {

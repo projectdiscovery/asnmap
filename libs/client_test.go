@@ -28,7 +28,7 @@ func fakeAPI(w http.ResponseWriter, r *http.Request) {
 
 func TestGetData(t *testing.T) {
 	client := newTestClient(t, fakeAPI)
-	noResults := "bad request: {\"error\":\"no results found\"}"
+	noResults := "no results: bad request: {\"error\":\"no results found\"}"
 
 	tt := []struct {
 		name     string
@@ -62,6 +62,9 @@ func TestGetData(t *testing.T) {
 			got, err := client.GetData(tc.input)
 			if tc.err != "" {
 				require.EqualError(t, err, tc.err)
+				// The API having nothing for an input is its own kind of answer:
+				// a caller can tell it from a lookup that failed.
+				require.ErrorIs(t, err, ErrNoResults, "an empty answer carries the sentinel")
 				return
 			}
 			require.Nil(t, err)
