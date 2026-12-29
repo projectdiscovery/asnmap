@@ -63,8 +63,14 @@ func MapToResults(output []*Response) ([]*Result, error) {
 func mapToResult(resp *Response) (*Result, error) {
 	result := &Result{}
 	result.Timestamp = time.Now().Local().String()
-	result.Input = attachPrefix(resp.Input)
-	result.ASN = attachPrefix(strconv.Itoa(resp.ASN))
+	// The input is echoed as it was given: an organization whose name is a
+	// number, such as 360, is not ASN 360, and the output used to report it as
+	// one. The ASN reference lives in as_number, which keeps its prefix.
+	result.Input = resp.Input
+	// A record the API answered without an ASN does not belong to AS0.
+	if resp.ASN != 0 {
+		result.ASN = attachPrefix(strconv.Itoa(resp.ASN))
+	}
 	result.ASN_org = resp.Org
 	result.AS_country = resp.Country
 	cidrs, err := GetCIDR([]*Response{resp})

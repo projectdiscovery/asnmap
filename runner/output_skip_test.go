@@ -2,8 +2,13 @@ package runner
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/formatter"
+	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/gologger/writer"
 	"github.com/stretchr/testify/require"
 
 	asnmap "github.com/projectdiscovery/asnmap/libs"
@@ -22,4 +27,46 @@ func TestWriteOutputSkipsMalformedRanges(t *testing.T) {
 			require.Contains(t, out.String(), "1.1.1.0/24")
 		})
 	}
+}
+
+// An answer that is entirely IPv6 printed nothing at all, so a run that found
+// an IPv6-only range looked exactly like a run that found nothing.
+func TestIPv6OnlyAnswerNamesTheFlag(t *testing.T) {
+	capture := &logCapture{}
+	gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+	gologger.DefaultLogger.SetFormatter(formatter.NewCLI(true))
+	gologger.DefaultLogger.SetWriter(capture)
+	t.Cleanup(func() {
+		gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+		gologger.DefaultLogger.SetFormatter(formatter.NewCLI(false))
+		gologger.DefaultLogger.SetWriter(writer.NewCLI())
+	})
+
+	var out bytes.Buffer
+	options := &Options{}
+	options.Output = &out
+	r := &Runner{options: options}
+	require.Nil(t, r.writeOutput([]*asnmap.Response{{
+		FirstIp: "2606:4700::",
+		LastIp:  "2606:4700::ffff",
+		Input:   "AS13335",
+		ASN:     13335,
+		Org:     "cloudflarenet",
+		Country: "US",
+	}}))
+
+	require.Empty(t, strings.TrimSpace(out.String()), "the default output prints no IPv6 range")
+	require.Contains(t, capture.String(), "-v6", "the run says how to print them")
+
+	// and once per run, not once per record
+	before := strings.Count(capture.String(), "-v6")
+	require.Nil(t, r.writeOutput([]*asnmap.Response{{
+		FirstIp: "2606:4701::",
+		LastIp:  "2606:4701::ffff",
+		Input:   "AS13335",
+		ASN:     13335,
+		Org:     "cloudflarenet",
+		Country: "US",
+	}}))
+	require.Equal(t, before, strings.Count(capture.String(), "-v6"), "the hint is printed once")
 }

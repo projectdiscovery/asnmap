@@ -28,6 +28,10 @@ type Runner struct {
 	hm       *hybrid.HybridMap
 	client   *asnmap.Client
 	outputMu sync.Mutex
+	// ipv6Mu guards warnedIPv6, which keeps the IPv6 hint to one per run. It is
+	// its own mutex because writeOutput already holds outputMu when it asks.
+	ipv6Mu     sync.Mutex
+	warnedIPv6 bool
 }
 
 func New(options *Options) (*Runner, error) {

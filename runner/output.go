@@ -45,6 +45,18 @@ func (r *Runner) writeToJson(results []*asnmap.Result) error {
 	return nil
 }
 
+// warnIPv6Only says once per run that every range in the answer was IPv6, so a
+// run that looks empty is not mistaken for a run that found nothing.
+func (r *Runner) warnIPv6Only() {
+	r.ipv6Mu.Lock()
+	already := r.warnedIPv6
+	r.warnedIPv6 = true
+	r.ipv6Mu.Unlock()
+	if !already {
+		gologger.Info().Msg("The ranges in this answer are IPv6 only, and the default output prints IPv4 ranges; pass -v6 to print them.")
+	}
+}
+
 // filterIPv6
 // - DisplayIPv6==true => returns IPv6 + IPv4
 // - DisplayIPv6==false => returns IPv4
@@ -117,6 +129,12 @@ func (r *Runner) writeOutput(output []*asnmap.Response) error {
 			cidrs = append(cidrs, responseCidrs...)
 		}
 		result := r.filterIPv6(cidrs)
+		// An answer that is entirely IPv6 is dropped by the default output, and
+		// saying nothing about it made the run look like it found nothing: name
+		// the flag that shows it, once per run.
+		if len(result) == 0 && len(cidrs) > 0 {
+			r.warnIPv6Only()
+		}
 		for _, cidr := range result {
 			_, err := fmt.Fprintf(r.options.Output, "%v\n", cidr)
 			if err != nil {
