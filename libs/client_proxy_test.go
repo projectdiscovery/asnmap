@@ -53,8 +53,24 @@ func TestSetProxyFromFile_ReturnsScannerError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.setProxyFromFile(p)
-	if err == nil || strings.Contains(err.Error(), "no valid proxy found") {
+	_, err = c.SetProxy([]string{p})
+	if err == nil || !strings.Contains(err.Error(), "token too long") {
 		t.Fatalf("expected scanner error instead of generic missing-proxy message, got %v", err)
+	}
+}
+
+func TestSetProxy_WrapsLastError(t *testing.T) {
+	c, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetProxy([]string{"ftp://127.0.0.1:8080"}); err == nil || !strings.Contains(err.Error(), "invalid proxy scheme") {
+		t.Fatalf("expected wrapped invalid proxy scheme error, got %v", err)
+	}
+	if _, err := c.SetProxy([]string{"http://"}); err == nil || !strings.Contains(err.Error(), "invalid proxy host") {
+		t.Fatalf("expected wrapped invalid proxy host error, got %v", err)
+	}
+	if _, err := c.SetProxy(nil); err == nil || err.Error() != "no valid proxy found" {
+		t.Fatalf("expected plain missing proxy error for empty list, got %v", err)
 	}
 }

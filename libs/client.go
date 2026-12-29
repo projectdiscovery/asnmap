@@ -152,6 +152,9 @@ func (c *Client) SetProxy(proxyList []string) (*url.URL, error) {
 			return proxyUrl, nil
 		}
 	}
+	if err != nil {
+		return nil, fmt.Errorf("no valid proxy found: %w", err)
+	}
 	return nil, errors.New("no valid proxy found")
 }
 
