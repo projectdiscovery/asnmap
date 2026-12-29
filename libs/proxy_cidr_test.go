@@ -47,3 +47,16 @@ func TestGetCIDRMalformedRanges(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cidrs, 1)
 }
+
+// A range whose endpoints are both unparsable was accepted and turned into no
+// CIDRs at all, so a malformed record read as an ASN that holds no addresses.
+func TestGetCIDRBothEndpointsUnparsable(t *testing.T) {
+	_, err := GetCIDR([]*Response{{FirstIp: "not-an-ip", LastIp: "also-bad"}})
+	require.Error(t, err, "a range with two unparsable endpoints is invalid, not empty")
+
+	// A record that carries no range at all is a different thing: it answers an
+	// empty list, as before.
+	cidrs, err := GetCIDR([]*Response{{}})
+	require.NoError(t, err)
+	require.Empty(t, cidrs)
+}

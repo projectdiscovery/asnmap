@@ -76,8 +76,11 @@ func mapValidResults(output []*asnmap.Response) []*asnmap.Result {
 	for _, response := range output {
 		mapped, err := asnmap.MapToResults([]*asnmap.Response{response})
 		if err != nil {
-			gologger.Warning().Msgf("skipping invalid range for %s: %s", response.Input, err)
-			continue
+			// The range cannot be parsed, but the ASN, the name and the country
+			// are still what the answer carried: report the record with no range
+			// instead of dropping it from a structured output.
+			gologger.Warning().Msgf("reporting %s without a range: %s", response.Input, err)
+			mapped = []*asnmap.Result{asnmap.ResultWithoutRange(response)}
 		}
 		results = append(results, mapped...)
 	}
