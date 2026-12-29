@@ -99,12 +99,28 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 		return nil
 	}
 	// drop the key on another host, and on a hop from https to plain http,
-	// where it would travel in cleartext
-	downgrade := via[0].URL.Scheme == "https" && req.URL.Scheme != "https"
-	if downgrade || !isDomainOrSubdomain(req.URL.Hostname(), via[0].URL.Hostname()) {
-		req.Header.Del("X-PDCP-Key")
+	// where it would travel in cleartext. net/http copies the first request's
+	// headers to every hop, so check the whole chain: once a hop has left the
+	// host or gone to plain http, a later hop that comes back still goes where
+	// that hop chose.
+	prev := via[0].URL
+	for _, hop := range append(via[1:len(via):len(via)], req) {
+		if hop.URL == nil || !staysOnHost(via[0].URL, prev, hop.URL) {
+			req.Header.Del("X-PDCP-Key")
+			break
+		}
+		prev = hop.URL
 	}
 	return nil
+}
+
+// staysOnHost reports whether a redirect hop from prev to next keeps to
+// origin's host or a subdomain of it, without going from https to plain http.
+func staysOnHost(origin, prev, next *url.URL) bool {
+	if (origin.Scheme == "https" || prev.Scheme == "https") && next.Scheme != "https" {
+		return false
+	}
+	return isDomainOrSubdomain(next.Hostname(), origin.Hostname())
 }
 
 // isDomainOrSubdomain reports whether sub is parent or a subdomain of it. An
