@@ -28,6 +28,13 @@ const (
 	serverURL = "https://asn.projectdiscovery.io/"
 	// the largest ASN responses arrive in a few seconds, so this only trips on a stalled server
 	requestTimeout = 30 * time.Second
+	// maxResponseBodyBytes bounds the response body the client will hold. The
+	// API answers with a JSON list, and a response that never ends would
+	// otherwise be read until the process runs out of memory.
+	maxResponseBodyBytes = 10 << 20
+	// maxErrorBodyBytes bounds the body quoted in a bad-request error, which is
+	// written to a log line.
+	maxErrorBodyBytes = 1 << 10
 )
 
 var (
@@ -262,7 +269,9 @@ func (c Client) makeRequest(reqURL string) ([]byte, error) {
 	}
 
 	if res.StatusCode == http.StatusBadRequest {
-		body, _ := io.ReadAll(res.Body)
+		// the text ends up in an error line, so it is cut to something a log can
+		// carry whatever the API answers with
+		body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBodyBytes))
 		bodyStr := string(body)
 		return nil, fmt.Errorf("bad request: %s", bodyStr)
 	}
@@ -271,9 +280,15 @@ func (c Client) makeRequest(reqURL string) ([]byte, error) {
 		return nil, fmt.Errorf("unexpected status: %s", res.Status)
 	}
 
-	resBody, err := io.ReadAll(res.Body)
+	// The body is a JSON list, and a response that never ends would otherwise be
+	// read into memory until the process runs out: one byte past the bound is
+	// enough to know it was passed.
+	resBody, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBodyBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(resBody) > maxResponseBodyBytes {
+		return nil, fmt.Errorf("response body exceeded %d bytes", maxResponseBodyBytes)
 	}
 	return resBody, nil
 }
