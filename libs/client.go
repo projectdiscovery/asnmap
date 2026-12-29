@@ -33,7 +33,21 @@ const (
 var (
 	PDCPApiKey      = env.GetEnvOrDefault("PDCP_API_KEY", "")
 	ErrUnAuthorized = errors.New("unauthorized: 401 (get free api key to configure from https://cloud.projectdiscovery.io/?ref=api_key)")
+	// ErrNoResults is the API answering that it has nothing for an input. It is
+	// an answer about the input, not a lookup that failed, and callers decide
+	// what an empty answer means.
+	ErrNoResults = errors.New("no results")
 )
+
+// noResultsError is a 400 from the API. Its message is the one the client has
+// always printed for that status, and errors.Is reports it as ErrNoResults, so
+// a caller can tell an answer about the input from a lookup that failed without
+// the log line changing.
+type noResultsError struct{ msg string }
+
+func (e *noResultsError) Error() string { return e.msg }
+
+func (e *noResultsError) Is(target error) bool { return target == ErrNoResults }
 
 func init() {
 	if PDCPApiKey == "" {
@@ -279,8 +293,13 @@ func (c Client) makeRequest(reqURL string) ([]byte, error) {
 
 	if res.StatusCode == http.StatusBadRequest {
 		body, _ := io.ReadAll(res.Body)
-		bodyStr := string(body)
-		return nil, fmt.Errorf("bad request: %s", bodyStr)
+		bodyStr := strings.TrimSpace(string(body))
+		// The API answers a 400 when it has nothing for an input, or when the
+		// input is not something it can look up. Both are answers about the
+		// input rather than a lookup that failed, so they carry the sentinel and
+		// the runner can keep a run that found nothing apart from a run whose
+		// lookups failed.
+		return nil, &noResultsError{msg: fmt.Sprintf("bad request: %s", bodyStr)}
 	}
 
 	if res.StatusCode != http.StatusOK {

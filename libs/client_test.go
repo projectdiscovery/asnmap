@@ -62,6 +62,9 @@ func TestGetData(t *testing.T) {
 			got, err := client.GetData(tc.input)
 			if tc.err != "" {
 				require.EqualError(t, err, tc.err)
+				// The API having nothing for an input is its own kind of answer:
+				// a caller can tell it from a lookup that failed.
+				require.ErrorIs(t, err, ErrNoResults, "an empty answer carries the sentinel")
 				return
 			}
 			require.Nil(t, err)

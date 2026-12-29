@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -277,4 +278,198 @@ func (c *logCapture) String() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.buf.String()
+}
+
+// A run in which every lookup failed printed nothing and exited 0, which said
+// the same thing as a run that looked and found nothing.
+func TestAllLookupsFailingIsReported(t *testing.T) {
+	// 403 is not retried, so the test does not sit through the backoff
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	err = r.process()
+	require.Error(t, err, "a run whose lookups all failed is a failure")
+	require.Contains(t, err.Error(), "2 lookups failed")
+	require.Contains(t, err.Error(), "403")
+	require.Equal(t, 0, results, "nothing was delivered")
+}
+
+// The other side of the boundary: the API answering that it has nothing for an
+// input is an answer, so a run that found nothing is a success and prints
+// nothing.
+func TestAllInputsWithNoResultsIsNotAFailure(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"no results found"}`))
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process(), "an empty answer from the API is not a failed lookup")
+	require.Equal(t, 0, results, "and nothing is printed")
+}
+
+// One failing lookup next to a successful one is not a failed run: the run
+// delivered, and the failure was reported as it always was.
+func TestOneFailingLookupAmongResultsIsNotAFailure(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("asn") == "2" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	var results int
+	r, err := New(&Options{
+		Asn:      []string{"AS1", "AS2"},
+		OnResult: func(o []*asnmap.Response) { results += len(o) },
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	require.Nil(t, r.process())
+	require.Equal(t, 1, results, "the answer that arrived is delivered")
+}
+
+// One lookup failing next to a lookup that answered "nothing" is not a failed
+// run: the answer may be empty, and the API saying so is still an answer.
+func TestFailureNextToAnEmptyAnswerIsNotAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		empty func(http.ResponseWriter)
+	}{
+		{"400 no results", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"no results found"}`))
+		}},
+		{"200 empty list", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`[]`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("asn") == "2" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				tc.empty(w)
+			})
+
+			var results int
+			r, err := New(&Options{
+				Asn:      []string{"AS1", "AS2"},
+				OnResult: func(o []*asnmap.Response) { results += len(o) },
+			})
+			require.Nil(t, err)
+			t.Cleanup(func() { _ = r.Close() })
+
+			require.Nil(t, r.prepareInput())
+			require.Nil(t, r.process(), "a lookup answered, so the run is not a failure")
+			require.Equal(t, 0, results)
+		})
+	}
+}
+
+// A Runner can be reused, and each run reports only its own outcome: a run that
+// delivered must not hide the next run's failure.
+func TestReusedRunnerReportsItsOwnOutcome(t *testing.T) {
+	var fail atomic.Bool
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	r, err := New(&Options{Asn: []string{"AS1"}, OnResult: func([]*asnmap.Response) {}})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.Run(), "the first run delivered")
+	fail.Store(true)
+	require.Error(t, r.Run(), "the second run reports its own failure, not the first run's success")
+}
+
+// And a failure must not survive into the next run that only found nothing.
+func TestReusedRunnerForgetsAPreviousFailure(t *testing.T) {
+	var noResults atomic.Bool
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !noResults.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"no results found"}`))
+	})
+
+	r, err := New(&Options{Asn: []string{"AS1"}, OnResult: func([]*asnmap.Response) {}})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Error(t, r.Run(), "the first run failed")
+	noResults.Store(true)
+	require.Nil(t, r.Run(), "an empty answer is not the previous run's failure")
+}
+
+// A domain that cannot be resolved is a lookup that failed, so a run of only
+// such inputs is a failure rather than a quiet success with no output.
+func TestUnresolvableDomainIsAFailedLookup(t *testing.T) {
+	newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"first_ip":"1.1.1.0","last_ip":"1.1.1.255","asn":13335,"country":"US","org":"cloudflarenet"}]`))
+	})
+
+	// a resolver that refuses every connection, so both the A and the AAAA
+	// lookup fail and the domain cannot be resolved at all
+	r, err := New(&Options{
+		Domain:    []string{"example.com"},
+		Resolvers: []string{"127.0.0.1:1"},
+		OnResult:  func([]*asnmap.Response) {},
+	})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	require.Nil(t, r.prepareInput())
+	err = r.process()
+	require.Error(t, err, "a domain that never resolved means the run delivered nothing because its lookups failed")
+	require.Contains(t, err.Error(), "example.com")
+}
+
+// What a domain resolution means for the run, without needing DNS: an error is
+// a failed lookup, and a domain that resolved with no addresses is an answer.
+func TestDomainResolutionOutcome(t *testing.T) {
+	r := &Runner{options: &Options{}}
+
+	r.recordDomainResolution("example.com", 0, errors.New("could not resolve"))
+	require.Equal(t, 1, r.failures, "a resolution error is a failed lookup")
+	require.Equal(t, 0, r.answers)
+
+	r = &Runner{options: &Options{}}
+	r.recordDomainResolution("example.com", 0, nil)
+	require.Equal(t, 0, r.failures, "a domain with no addresses is not a failure")
+	require.Equal(t, 1, r.answers, "it is an answer with nothing in it")
+
+	r = &Runner{options: &Options{}}
+	r.recordDomainResolution("example.com", 2, nil)
+	require.Equal(t, 0, r.failures)
+	require.Equal(t, 1, r.answers)
 }
