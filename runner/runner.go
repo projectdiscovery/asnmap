@@ -227,6 +227,8 @@ func (r *Runner) prepareInput() error {
 			r.setItem(scanner.Text())
 		}
 		if err := scanner.Err(); err != nil {
+			_ = r.hm.Close()
+			r.hm = nil
 			return err
 		}
 	}
