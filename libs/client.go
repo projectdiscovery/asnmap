@@ -187,10 +187,6 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 	// parse the proxy url string
 	proxyurl, err := url.Parse(proxyString)
 	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			return nil, fmt.Errorf("invalid proxy URL: %w", uerr.Err)
-		}
 		return nil, errors.New("invalid proxy URL")
 	}
 

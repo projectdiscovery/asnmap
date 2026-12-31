@@ -84,6 +84,7 @@ func TestSetProxy_RedactsCredentialsInErrors(t *testing.T) {
 	for _, raw := range []string{
 		"http://alice:" + secret + "@:8080",
 		"http://alice:" + secret + "@host:abc",
+		"http://alice:" + secret + "#@host:8080",
 	} {
 		_, err := c.SetProxy([]string{raw})
 		if err == nil {
