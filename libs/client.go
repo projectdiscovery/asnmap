@@ -197,7 +197,7 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 	}
 	host := proxyurl.Hostname()
 	if host == "" {
-		return nil, fmt.Errorf("invalid proxy host in %q", proxyurl.Redacted())
+		return nil, errors.New("invalid proxy host")
 	}
 	port := proxyurl.Port()
 	if port == "" {
