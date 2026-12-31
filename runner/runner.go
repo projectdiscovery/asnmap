@@ -226,6 +226,9 @@ func (r *Runner) prepareInput() error {
 		for scanner.Scan() {
 			r.setItem(scanner.Text())
 		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
 	}
 
 	for _, item := range r.options.FileInput {
