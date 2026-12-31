@@ -23,6 +23,8 @@ func TestIdentifyInput(t *testing.T) {
 		{"Third level domain", "bigstuff.cornell.edu", Domain},
 		{"Fourth level domain", "www.bass.blm.gov", Domain},
 		{"Domain with number", "www.99acres.com", Domain},
+		{"Domain with underscore in first label", "my_host.example.com", Domain},
+		{"Domain with underscore in later label", "api.dev_env.example.com", Domain},
 	}
 
 	for _, tc := range tt {
