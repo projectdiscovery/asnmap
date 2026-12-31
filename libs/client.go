@@ -168,6 +168,9 @@ func (c *Client) SetProxy(proxyList []string) (*url.URL, error) {
 			return proxyUrl, nil
 		}
 	}
+	if err != nil {
+		return nil, fmt.Errorf("no valid proxy found: %w", err)
+	}
 	return nil, errors.New("no valid proxy found")
 }
 
@@ -189,6 +192,9 @@ func (c *Client) setProxyFromFile(fileName string) (*url.URL, error) {
 			return proxyUrl, nil
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
 	return nil, fmt.Errorf("no valid proxy found in file '%s'", fileName)
 }
 
@@ -197,16 +203,25 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 	// parse the proxy url string
 	proxyurl, err := url.Parse(proxyString)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid proxy URL")
 	}
 
+	switch proxyurl.Scheme {
+	case "http", "https", "socks5":
+	default:
+		return nil, errors.New("invalid proxy scheme")
+	}
+	host := proxyurl.Hostname()
+	if host == "" {
+		return nil, errors.New("invalid proxy host")
+	}
 	port := proxyurl.Port()
 	if port == "" {
 		port = defaultProxyPort(proxyurl.Scheme)
 	}
 
 	// try to connect to the proxy, JoinHostPort keeps IPv6 literals dialable
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(proxyurl.Hostname(), port), time.Second*5)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Second*5)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +252,7 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 		}
 		return proxyurl, nil
 	default:
-		return nil, fmt.Errorf("invalid proxy scheme: %s", proxyurl.Scheme)
+		return nil, errors.New("invalid proxy scheme")
 	}
 }
 
