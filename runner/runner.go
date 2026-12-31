@@ -54,7 +54,7 @@ func (r *Runner) Run() error {
 		if proxyURL, err := r.client.SetProxy(r.options.Proxy); err != nil {
 			return fmt.Errorf("could not set proxy: %s", err)
 		} else {
-			gologger.Info().Msgf("Using %s proxy %s", proxyURL.Scheme, proxyURL.String())
+			gologger.Info().Msgf("Using %s proxy %s", proxyURL.Scheme, proxyURL.Redacted())
 		}
 	}
 
