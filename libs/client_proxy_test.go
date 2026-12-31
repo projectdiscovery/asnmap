@@ -74,3 +74,23 @@ func TestSetProxy_WrapsLastError(t *testing.T) {
 		t.Fatalf("expected plain missing proxy error for empty list, got %v", err)
 	}
 }
+
+func TestSetProxy_RedactsCredentialsInErrors(t *testing.T) {
+	c, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "super-secret-pass"
+	for _, raw := range []string{
+		"http://alice:" + secret + "@:8080",
+		"http://alice:" + secret + "@host:abc",
+	} {
+		_, err := c.SetProxy([]string{raw})
+		if err == nil {
+			t.Fatalf("expected error for %q", raw)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error leaked proxy password for %q: %v", raw, err)
+		}
+	}
+}
