@@ -81,18 +81,20 @@ func TestSetProxy_RedactsCredentialsInErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	const secret = "super-secret-pass"
+	const userSecret = "secret-user-token"
 	for _, raw := range []string{
 		"http://alice:" + secret + "@:8080",
 		"http://alice:" + secret + "@host:abc",
 		"http://alice:" + secret + "#@host:8080",
 		"http:alice:" + secret + "@proxy.example:8080",
+		userSecret + ":" + secret + "@proxy.example:8080",
 	} {
 		_, err := c.SetProxy([]string{raw})
 		if err == nil {
 			t.Fatalf("expected error for %q", raw)
 		}
-		if strings.Contains(err.Error(), secret) {
-			t.Fatalf("error leaked proxy password for %q: %v", raw, err)
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), userSecret) {
+			t.Fatalf("error leaked proxy credentials for %q: %v", raw, err)
 		}
 	}
 }

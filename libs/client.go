@@ -193,7 +193,7 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 	switch proxyurl.Scheme {
 	case "http", "https", "socks5":
 	default:
-		return nil, fmt.Errorf("invalid proxy scheme: %s", proxyurl.Scheme)
+		return nil, errors.New("invalid proxy scheme")
 	}
 	host := proxyurl.Hostname()
 	if host == "" {
@@ -236,7 +236,7 @@ func (c *Client) setProxy(proxyString string) (*url.URL, error) {
 		}
 		return proxyurl, nil
 	default:
-		return nil, fmt.Errorf("invalid proxy scheme: %s", proxyurl.Scheme)
+		return nil, errors.New("invalid proxy scheme")
 	}
 }
 
